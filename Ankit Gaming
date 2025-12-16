@@ -1,0 +1,831 @@
+using UnityEngine;
+using UnityEngine.UI;
+using UnityEngine.SceneManagement;
+using System.Collections;
+using System.Collections.Generic;
+
+namespace AnkitGaming
+{
+    /// <summary>
+    /// Hill Climb Racing - Ankit Gaming Edition
+    /// Complete game system matching Fingersoft's Hill Climb Racing mechanics
+    /// Features: Physics-based car, infinite terrain, fuel system, UI, mobile controls
+    /// </summary>
+    public class AnkitGamingHillClimb : MonoBehaviour
+    {
+        // ======================= GAME BRANDING =======================
+        [Header("=== ANKIT GAMING ===")]
+        public string gameName = "Hill Climb Racing";
+        public string brandName = "Ankit Gaming";
+        public string gameVersion = "1.0";
+
+        // ======================= VEHICLE SETUP =======================
+        [Header("Vehicle Physics")]
+        public Rigidbody2D carRigidbody;
+        public Transform carTransform;
+        public WheelJoint2D frontWheelJoint;
+        public WheelJoint2D backWheelJoint;
+
+        [SerializeField] private float motorTorque = 1500f;
+        [SerializeField] private float maxMotorTorque = 3000f;
+        [SerializeField] private float brakeTorque = 2000f;
+        [SerializeField] private float maxSpeed = 25f;
+        [SerializeField] private float airRotationTorque = 250f;
+
+        private float motorInput;
+        private float brakingInput;
+        private float airRotationInput;
+        private float currentSpeed;
+        private bool isGrounded;
+        private int wheelTouches;
+
+        // ======================= CAMERA SYSTEM =======================
+        [Header("Camera Settings")]
+        public Camera mainCamera;
+        public Transform cameraFollowTarget;
+        public Vector3 cameraOffset = new Vector3(5f, 2f, -10f);
+        [SerializeField] private float cameraSmoothing = 0.12f;
+        private Vector3 cameraVelocity = Vector3.zero;
+
+        // ======================= FUEL SYSTEM =======================
+        [Header("Fuel Management")]
+        public float maxFuel = 100f;
+        public float fuelBurnRateIdle = 0.5f;
+        public float fuelBurnRateDriving = 3f;
+        public Slider fuelSlider;
+        public Image fuelFillImage;
+        public Text fuelText;
+        private float currentFuel;
+
+        // ======================= TERRAIN GENERATION =======================
+        [Header("Terrain Generation")]
+        public GameObject groundSegmentPrefab;
+        [SerializeField] private float segmentLength = 20f;
+        [SerializeField] private float spawnAheadDistance = 40f;
+        [SerializeField] private float despawnBehindDistance = -50f;
+        private List<GameObject> activeTerrainSegments = new List<GameObject>();
+        private float lastTerrainX = 0f;
+        private float nextTerrainVariation = 0f;
+
+        // ======================= GAME STATE =======================
+        [Header("Game State")]
+        private int distance = 0;
+        private int totalScore = 0;
+        private float gamePlayTime = 0f;
+        private bool isGameActive = true;
+        private bool isPaused = false;
+        private float distanceTraveled = 0f;
+
+        // ======================= VEHICLE STATS =======================
+        [Header("Vehicle Stats")]
+        private int currentGear = 1;
+        private float engineRPM = 0f;
+        private float healthPoints = 100f;
+        private float maxHealthPoints = 100f;
+
+        // ======================= COIN & CURRENCY SYSTEM =======================
+        [Header("Coin System")]
+        private int coinsCollected = 0;
+        private int totalCoinsEarned = 0;
+
+        // ======================= UI SYSTEM =======================
+        [Header("UI Canvas")]
+        public Canvas mainCanvas;
+        public CanvasScaler canvasScaler;
+
+        // Top HUD
+        private Text gameNameText;
+        private Text distanceValueText;
+        private Text scoreValueText;
+        private Text timerText;
+
+        // Left Panel (Car Stats)
+        private Text speedValueText;
+        private Text gearValueText;
+        private Text altitudeValueText;
+        private Text healthValueText;
+
+        // Right Panel (Status)
+        private Text coinsValueText;
+        private Image boostIndicator;
+
+        // Bottom Control Panel
+        private Button gasButton;
+        private Button brakeButton;
+        private CanvasGroup gasButtonGroup;
+        private CanvasGroup brakeButtonGroup;
+
+        // Message System
+        private Text messageCenterText;
+        private Image messagePanelBackground;
+        private float messageDisplayTime = 0f;
+
+        // Game Over Panel
+        private GameObject gameOverPanel;
+        private Text gameOverScoreText;
+        private Text gameOverDistanceText;
+        private Button restartGameButton;
+        private Button mainMenuButton;
+
+        // Settings Panel
+        private GameObject pausePanel;
+        private Toggle soundToggle;
+        private Toggle musicToggle;
+
+        // ======================= GRAPHICS SETTINGS =======================
+        [Header("Graphics")]
+        public int targetFrameRate = 165;
+        public QualityLevel qualityPreset = QualityLevel.Ultra;
+        public bool enablePhysics2DDebug = false;
+
+        public enum QualityLevel { Low = 0, Medium = 1, High = 2, Ultra = 3 }
+
+        // ======================= INITIALIZATION =======================
+        void Awake()
+        {
+            InitializeGraphics();
+            InitializeScreen();
+            InitializeAudio();
+        }
+
+        void Start()
+        {
+            InitializeGame();
+            SetupUISystem();
+            SetupInputSystem();
+            SpawnInitialTerrain();
+
+            Debug.Log($"<color=cyan>═══════════════════════════════════</color>");
+            Debug.Log($"<color=cyan>╔ {brandName. ToUpper()} ╗</color>");
+            Debug. Log($"<color=cyan>║ {gameName} v{gameVersion}</color>");
+            Debug.Log($"<color=cyan>║ Game Initialized Successfully</color>");
+            Debug.Log($"<color=cyan>╚ Ready to Play ╝</color>");
+            Debug.Log($"<color=cyan>═══════════════════════════════════</color>");
+        }
+
+        void Update()
+        {
+            if (! isGameActive || isPaused) return;
+
+            gamePlayTime += Time.deltaTime;
+            HandleInputSystem();
+            UpdateGameState();
+            UpdateCamera();
+            UpdateTerrain();
+            UpdateUIDisplay();
+            HandleFuelSystem();
+
+            if (currentFuel <= 0 && isGameActive)
+            {
+                EndGame();
+            }
+        }
+
+        void FixedUpdate()
+        {
+            if (!isGameActive || isPaused) return;
+
+            UpdateVehiclePhysics();
+            UpdateWheelPhysics();
+            UpdateEngineStats();
+        }
+
+        // ======================= INITIALIZATION METHODS =======================
+        void InitializeGraphics()
+        {
+            Application.targetFrameRate = targetFrameRate;
+            QualitySettings.SetQualityLevel((int)qualityPreset, true);
+
+            if (qualityPreset == QualityLevel.Ultra)
+            {
+                QualitySettings.anisotropicFiltering = AnisotropicFiltering.ForceEnable;
+                QualitySettings.antiAliasing = 4;
+                QualitySettings.shadowCascades = 4;
+                QualitySettings.vSyncCount = 0; // Unlimited FPS
+            }
+
+            Physics2D.gravity = new Vector2(0, -25f); // Realistic gravity
+        }
+
+        void InitializeScreen()
+        {
+            Screen.orientation = ScreenOrientation.LandscapeLeft;
+            Screen.autorotateToLandscapeLeft = true;
+            Screen.autorotateToLandscapeRight = false;
+            Screen.autorotateToPortrait = false;
+        }
+
+        void InitializeAudio()
+        {
+            // Audio initialization placeholder
+            // Add AudioManager reference here
+        }
+
+        void InitializeGame()
+        {
+            currentFuel = maxFuel;
+            healthPoints = maxHealthPoints;
+            distance = 0;
+            totalScore = 0;
+            coinsCollected = 0;
+            gamePlayTime = 0f;
+            isGameActive = true;
+            isPaused = false;
+
+            if (mainCamera == null)
+                mainCamera = Camera.main;
+        }
+
+        // ======================= UI SETUP =======================
+        void SetupUISystem()
+        {
+            // Create main canvas if not assigned
+            if (mainCanvas == null)
+            {
+                GameObject canvasObj = new GameObject("MainUICanvas");
+                mainCanvas = canvasObj.AddComponent<Canvas>();
+                mainCanvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            }
+
+            if (mainCanvas != null)
+            {
+                canvasScaler = mainCanvas.GetComponent<CanvasScaler>();
+                if (canvasScaler == null)
+                    canvasScaler = mainCanvas.gameObject.AddComponent<CanvasScaler>();
+
+                canvasScaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+                canvasScaler.referenceResolution = new Vector2(1920, 1080);
+            }
+
+            // Create all UI elements
+            CreateTopHUD();
+            CreateLeftPanel();
+            CreateRightPanel();
+            CreateBottomControls();
+            CreateCenterMessage();
+            CreateGameOverPanel();
+            CreatePausePanel();
+        }
+
+        void CreateTopHUD()
+        {
+            Transform topPanel = CreatePanel("TopHUD", new Vector2(0, 520), new Vector2(1920, 80), new Color(0, 0, 0, 0.4f));
+
+            gameNameText = CreateText(topPanel, "GameName", $"{brandName} - {gameName}", new Vector2(-850, 0), 32, TextAnchor.MiddleLeft, Color.cyan);
+            distanceValueText = CreateText(topPanel, "Distance", "0 m", new Vector2(0, 0), 40, TextAnchor.MiddleCenter, Color.white);
+            scoreValueText = CreateText(topPanel, "Score", "Score: 0", new Vector2(400, 0), 36, TextAnchor.MiddleCenter, Color.yellow);
+            timerText = CreateText(topPanel, "Timer", "00:00", new Vector2(850, 0), 32, TextAnchor.MiddleRight, Color.white);
+        }
+
+        void CreateLeftPanel()
+        {
+            Transform leftPanel = CreatePanel("LeftPanel", new Vector2(-900, 0), new Vector2(220, 600), new Color(0, 0, 0, 0.5f));
+
+            CreateText(leftPanel, "Label_Speed", "SPEED", new Vector2(0, 230), 20, TextAnchor.MiddleCenter, Color.cyan);
+            speedValueText = CreateText(leftPanel, "Speed", "0 km/h", new Vector2(0, 190), 28, TextAnchor.MiddleCenter, Color.white);
+
+            CreateText(leftPanel, "Label_Gear", "GEAR", new Vector2(0, 130), 20, TextAnchor.MiddleCenter, Color. cyan);
+            gearValueText = CreateText(leftPanel, "Gear", "1", new Vector2(0, 90), 28, TextAnchor. MiddleCenter, Color.white);
+
+            CreateText(leftPanel, "Label_Alt", "ALTITUDE", new Vector2(0, 30), 20, TextAnchor.MiddleCenter, Color. cyan);
+            altitudeValueText = CreateText(leftPanel, "Altitude", "0 m", new Vector2(0, -10), 28, TextAnchor.MiddleCenter, Color.white);
+
+            CreateText(leftPanel, "Label_Health", "HEALTH", new Vector2(0, -70), 20, TextAnchor.MiddleCenter, Color. cyan);
+            healthValueText = CreateText(leftPanel, "Health", "100%", new Vector2(0, -110), 28, TextAnchor.MiddleCenter, Color. lime);
+        }
+
+        void CreateRightPanel()
+        {
+            Transform rightPanel = CreatePanel("RightPanel", new Vector2(900, 0), new Vector2(220, 600), new Color(0, 0, 0, 0.5f));
+
+            CreateText(rightPanel, "Label_Coins", "COINS", new Vector2(0, 230), 20, TextAnchor.MiddleCenter, Color.yellow);
+            coinsValueText = CreateText(rightPanel, "Coins", "0", new Vector2(0, 190), 28, TextAnchor.MiddleCenter, new Color(1f, 0.8f, 0f));
+
+            // Boost indicator
+            GameObject boostObj = new GameObject("BoostBar");
+            boostObj.transform.SetParent(rightPanel, false);
+            RectTransform boostRect = boostObj.AddComponent<RectTransform>();
+            boostRect.anchoredPosition = new Vector2(0, 100);
+            boostRect.sizeDelta = new Vector2(200, 30);
+
+            boostIndicator = boostObj.AddComponent<Image>();
+            boostIndicator. color = new Color(1f, 0.5f, 0f, 0.8f);
+        }
+
+        void CreateBottomControls()
+        {
+            Transform bottomPanel = CreatePanel("BottomControls", new Vector2(0, -500), new Vector2(1920, 80), new Color(0, 0, 0, 0.3f));
+
+            // Gas Button
+            gasButton = CreateButton(bottomPanel, "GasButton", "GAS\n(ACCELERATE)", new Vector2(600, 0), new Color(0.2f, 0.8f, 0.2f, 0.9f), 24);
+            gasButtonGroup = gasButton.gameObject.AddComponent<CanvasGroup>();
+
+            // Brake Button
+            brakeButton = CreateButton(bottomPanel, "BrakeButton", "BRAKE\n(SLOW DOWN)", new Vector2(-600, 0), new Color(0.8f, 0.2f, 0.2f, 0.9f), 24);
+            brakeButtonGroup = brakeButton.gameObject. AddComponent<CanvasGroup>();
+
+            // Fuel display
+            if (fuelSlider != null)
+            {
+                fuelSlider. maxValue = maxFuel;
+                fuelSlider.value = currentFuel;
+            }
+        }
+
+        void CreateCenterMessage()
+        {
+            Transform centerPanel = CreatePanel("CenterMessages", Vector2.zero, new Vector2(900, 200), new Color(0, 0, 0, 0.7f));
+            messagePanelBackground = centerPanel.GetComponent<Image>();
+            messagePanelBackground.gameObject.SetActive(false);
+
+            messageCenterText = CreateText(centerPanel, "Message", "", Vector2.zero, 48, TextAnchor. MiddleCenter, Color.white);
+        }
+
+        void CreateGameOverPanel()
+        {
+            gameOverPanel = new GameObject("GameOverPanel");
+            gameOverPanel.transform.SetParent(mainCanvas.transform, false);
+
+            RectTransform rectTransform = gameOverPanel.AddComponent<RectTransform>();
+            rectTransform.offsetMin = Vector2.zero;
+            rectTransform.offsetMax = Vector2.zero;
+
+            Image panelImage = gameOverPanel.AddComponent<Image>();
+            panelImage.color = new Color(0, 0, 0, 0.85f);
+
+            // Title
+            CreateText(gameOverPanel. transform, "Title", "GAME OVER", new Vector2(0, 200), 80, TextAnchor.MiddleCenter, Color.red);
+
+            // Score Display
+            gameOverScoreText = CreateText(gameOverPanel.transform, "FinalScore", "Score: 0", new Vector2(0, 100), 48, TextAnchor.MiddleCenter, Color.yellow);
+
+            // Distance Display
+            gameOverDistanceText = CreateText(gameOverPanel. transform, "FinalDistance", "Distance: 0 m", new Vector2(0, 20), 40, TextAnchor.MiddleCenter, Color.white);
+
+            // Restart Button
+            restartGameButton = CreateButton(gameOverPanel. transform, "RestartBtn", "RESTART GAME", new Vector2(-200, -100), new Color(0.2f, 0.8f, 0.2f, 0.9f), 28);
+            restartGameButton. onClick.AddListener(RestartGame);
+
+            // Main Menu Button
+            mainMenuButton = CreateButton(gameOverPanel.transform, "MenuBtn", "MAIN MENU", new Vector2(200, -100), new Color(0.5f, 0.5f, 0.5f, 0.9f), 28);
+            mainMenuButton.onClick.AddListener(GoToMainMenu);
+
+            gameOverPanel.SetActive(false);
+        }
+
+        void CreatePausePanel()
+        {
+            pausePanel = new GameObject("PausePanel");
+            pausePanel.transform.SetParent(mainCanvas.transform, false);
+
+            RectTransform rectTransform = pausePanel.AddComponent<RectTransform>();
+            rectTransform.offsetMin = Vector2.zero;
+            rectTransform.offsetMax = Vector2.zero;
+
+            Image panelImage = pausePanel.AddComponent<Image>();
+            panelImage. color = new Color(0, 0, 0, 0.8f);
+
+            CreateText(pausePanel.transform, "Title", "PAUSED", new Vector2(0, 150), 70, TextAnchor.MiddleCenter, Color.white);
+
+            // Sound Toggle
+            soundToggle = CreateToggle(pausePanel.transform, "SoundToggle", "SOUND ON", new Vector2(0, 50), true);
+
+            // Music Toggle
+            musicToggle = CreateToggle(pausePanel.transform, "MusicToggle", "MUSIC ON", new Vector2(0, -20), true);
+
+            // Resume Button
+            Button resumeBtn = CreateButton(pausePanel. transform, "ResumeBtn", "RESUME GAME", new Vector2(0, -100), new Color(0.2f, 0.8f, 0.2f, 0.9f), 28);
+            resumeBtn.onClick.AddListener(() => TogglePause());
+
+            pausePanel.SetActive(false);
+        }
+
+        // ======================= UI HELPER METHODS =======================
+        Transform CreatePanel(string name, Vector2 position, Vector2 size, Color color)
+        {
+            GameObject panelObj = new GameObject(name);
+            panelObj.transform. SetParent(mainCanvas.transform, false);
+
+            RectTransform rectTransform = panelObj.AddComponent<RectTransform>();
+            rectTransform.anchoredPosition = position;
+            rectTransform.sizeDelta = size;
+
+            Image image = panelObj.AddComponent<Image>();
+            image.color = color;
+
+            return panelObj.transform;
+        }
+
+        Text CreateText(Transform parent, string name, string content, Vector2 position, int fontSize, TextAnchor alignment, Color color)
+        {
+            GameObject textObj = new GameObject(name);
+            textObj.transform.SetParent(parent, false);
+
+            RectTransform rectTransform = textObj.AddComponent<RectTransform>();
+            rectTransform. anchoredPosition = position;
+            rectTransform.sizeDelta = new Vector2(600, 100);
+
+            Text text = textObj.AddComponent<Text>();
+            text.text = content;
+            text.font = Resources.GetBuiltinResource<Font>("Arial. ttf");
+            text.fontSize = fontSize;
+            text.alignment = alignment;
+            text.color = color;
+            text.fontStyle = FontStyle.Bold;
+
+            Shadow shadow = textObj.AddComponent<Shadow>();
+            shadow.effectColor = Color.black;
+            shadow.effectDistance = new Vector2(3, -3);
+
+            return text;
+        }
+
+        Button CreateButton(Transform parent, string name, string label, Vector2 position, Color buttonColor, int fontSize = 20)
+        {
+            GameObject buttonObj = new GameObject(name);
+            buttonObj.transform.SetParent(parent, false);
+
+            RectTransform rectTransform = buttonObj.AddComponent<RectTransform>();
+            rectTransform.anchoredPosition = position;
+            rectTransform.sizeDelta = new Vector2(180, 120);
+
+            Image image = buttonObj.AddComponent<Image>();
+            image.color = buttonColor;
+
+            Button button = buttonObj.AddComponent<Button>();
+            button.targetGraphic = image;
+
+            // Add outline
+            Outline outline = buttonObj.AddComponent<Outline>();
+            outline. effectColor = Color.white;
+            outline.effectDistance = new Vector2(2, -2);
+
+            // Text
+            GameObject textObj = new GameObject("Text");
+            textObj.transform. SetParent(buttonObj.transform, false);
+
+            RectTransform textRect = textObj.AddComponent<RectTransform>();
+            textRect.offsetMin = Vector2.zero;
+            textRect.offsetMax = Vector2.zero;
+
+            Text text = textObj.AddComponent<Text>();
+            text.text = label;
+            text. font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+            text.fontSize = fontSize;
+            text.fontStyle = FontStyle.Bold;
+            text.alignment = TextAnchor.MiddleCenter;
+            text.color = Color.white;
+
+            return button;
+        }
+
+        Toggle CreateToggle(Transform parent, string name, string label, Vector2 position, bool isOn)
+        {
+            GameObject toggleObj = new GameObject(name);
+            toggleObj.transform.SetParent(parent, false);
+
+            RectTransform rectTransform = toggleObj. AddComponent<RectTransform>();
+            rectTransform.anchoredPosition = position;
+            rectTransform.sizeDelta = new Vector2(300, 60);
+
+            Toggle toggle = toggleObj.AddComponent<Toggle>();
+            toggle.isOn = isOn;
+
+            // Text
+            GameObject textObj = new GameObject("Label");
+            textObj.transform. SetParent(toggleObj.transform, false);
+
+            Text text = textObj.AddComponent<Text>();
+            text.text = label;
+            text.font = Resources. GetBuiltinResource<Font>("Arial.ttf");
+            text.fontSize = 24;
+            text.color = Color.white;
+
+            return toggle;
+        }
+
+        // ======================= INPUT HANDLING =======================
+        void SetupInputSystem()
+        {
+            if (gasButton != null)
+            {
+                gasButton.onPointerDown.AddListener((data) => motorInput = 1f);
+                gasButton.onPointerUp. AddListener((data) => motorInput = 0f);
+            }
+
+            if (brakeButton != null)
+            {
+                brakeButton.onPointerDown. AddListener((data) => brakingInput = 1f);
+                brakeButton.onPointerUp.AddListener((data) => brakingInput = 0f);
+            }
+        }
+
+        void HandleInputSystem()
+        {
+            // Keyboard Input
+            if (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode. UpArrow))
+                motorInput = 1f;
+            else if (Input.GetKeyUp(KeyCode.W) || Input.GetKeyUp(KeyCode. UpArrow))
+                motorInput = 0f;
+
+            if (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow))
+                brakingInput = 1f;
+            else if (Input.GetKeyUp(KeyCode.S) || Input.GetKeyUp(KeyCode.DownArrow))
+                brakingInput = 0f;
+
+            // Air rotation
+            if (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode. LeftArrow))
+                airRotationInput = 1f;
+            else if (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow))
+                airRotationInput = -1f;
+            else
+                airRotationInput = 0f;
+
+            // Pause
+            if (Input.GetKeyDown(KeyCode. Escape))
+                TogglePause();
+        }
+
+        // ======================= VEHICLE PHYSICS =======================
+        void UpdateVehiclePhysics()
+        {
+            if (carRigidbody == null) return;
+
+            currentSpeed = carRigidbody.velocity. magnitude;
+
+            // Motor Control
+            if (currentSpeed < maxSpeed && motorInput > 0)
+            {
+                JointMotor2D motor = frontWheelJoint.motor;
+                motor.motorSpeed = -motorInput * motorTorque;
+                motor.maxMotorTorque = maxMotorTorque;
+
+                frontWheelJoint.motor = motor;
+                backWheelJoint.motor = motor;
+            }
+            else
+            {
+                JointMotor2D idleMotor = frontWheelJoint.motor;
+                idleMotor.motorSpeed = 0;
+                idleMotor.maxMotorTorque = maxMotorTorque * 0.5f;
+
+                frontWheelJoint.motor = idleMotor;
+                backWheelJoint.motor = idleMotor;
+            }
+
+            // Braking
+            if (brakingInput > 0)
+            {
+                carRigidbody.velocity *= 0.95f;
+            }
+        }
+
+        void UpdateWheelPhysics()
+        {
+            // Air rotation when not grounded
+            if (!isGrounded)
+            {
+                carRigidbody.AddTorque(-airRotationInput * airRotationTorque * Time.fixedDeltaTime);
+            }
+
+            // Ground detection
+            wheelTouches = 0;
+            if (frontWheelJoint.IsTouchingLayers()) wheelTouches++;
+            if (backWheelJoint.IsTouchingLayers()) wheelTouches++;
+
+            isGrounded = wheelTouches > 0;
+        }
+
+        void UpdateEngineStats()
+        {
+            // Calculate RPM based on speed
+            engineRPM = currentSpeed * 30f;
+
+            // Auto shift gears
+            if (currentSpeed < 10f)
+                currentGear = 1;
+            else if (currentSpeed < 18f)
+                currentGear = 2;
+            else
+                currentGear = 3;
+        }
+
+        // ======================= FUEL SYSTEM =======================
+        void HandleFuelSystem()
+        {
+            float burnRate = motorInput > 0 ? fuelBurnRateDriving : fuelBurnRateIdle;
+            currentFuel -= burnRate * Time.deltaTime;
+
+            if (currentFuel < 0) currentFuel = 0;
+
+            if (fuelSlider != null)
+            {
+                fuelSlider. value = currentFuel;
+
+                if (fuelFillImage != null)
+                {
+                    // Color gradient based on fuel
+                    float fuelPercent = currentFuel / maxFuel;
+                    if (fuelPercent > 0.5f)
+                        fuelFillImage.color = Color.green;
+                    else if (fuelPercent > 0.25f)
+                        fuelFillImage.color = Color.yellow;
+                    else
+                        fuelFillImage.color = Color.red;
+                }
+            }
+        }
+
+        // ======================= CAMERA SYSTEM =======================
+        void UpdateCamera()
+        {
+            if (mainCamera == null || cameraFollowTarget == null) return;
+
+            Vector3 targetCameraPos = cameraFollowTarget.position + cameraOffset;
+            mainCamera.transform.position = Vector3.SmoothDamp(
+                mainCamera.transform.position,
+                targetCameraPos,
+                ref cameraVelocity,
+                cameraSmoothing
+            );
+
+            // Look ahead slightly
+            mainCamera.transform.LookAt(cameraFollowTarget.position + Vector3.up * 1. 5f);
+        }
+
+        // ======================= TERRAIN GENERATION =======================
+        void SpawnInitialTerrain()
+        {
+            for (int i = 0; i < 15; i++)
+            {
+                SpawnTerrainSegment();
+            }
+        }
+
+        void UpdateTerrain()
+        {
+            // Spawn ahead
+            if (carTransform.position.x > lastTerrainX - spawnAheadDistance)
+            {
+                SpawnTerrainSegment();
+            }
+
+            // Despawn behind
+            for (int i = activeTerrainSegments.Count - 1; i >= 0; i--)
+            {
+                if (activeTerrainSegments[i] != null && activeTerrainSegments[i].transform.position.x < carTransform.position.x + despawnBehindDistance)
+                {
+                    Destroy(activeTerrainSegments[i]);
+                    activeTerrainSegments.RemoveAt(i);
+                }
+            }
+        }
+
+        void SpawnTerrainSegment()
+        {
+            if (groundSegmentPrefab == null)
+            {
+                Debug.LogError("Ground Prefab not assigned!");
+                return;
+            }
+
+            // Add terrain variation
+            nextTerrainVariation += Random.Range(-2f, 3f);
+            nextTerrainVariation = Mathf.Clamp(nextTerrainVariation, -5f, 5f);
+
+            Vector3 spawnPosition = new Vector3(
+                lastTerrainX + segmentLength,
+                nextTerrainVariation,
+                0
+            );
+
+            GameObject segment = Instantiate(groundSegmentPrefab, spawnPosition, Quaternion.identity);
+            activeTerrainSegments.Add(segment);
+
+            lastTerrainX += segmentLength;
+        }
+
+        // ======================= GAME STATE =======================
+        void UpdateGameState()
+        {
+            // Distance calculation
+            float currentX = carTransform.position.x;
+            distance = Mathf.Max(distance, Mathf.RoundToInt(currentX));
+            distanceTraveled = currentX;
+
+            // Score calculation (distance + time bonus)
+            totalScore = (distance * 10) + Mathf.RoundToInt(gamePlayTime * 5f) + (coinsCollected * 50);
+        }
+
+        // ======================= UI UPDATE =======================
+        void UpdateUIDisplay()
+        {
+            // Top HUD
+            if (distanceValueText != null)
+                distanceValueText.text = $"{distance} M";
+
+            if (scoreValueText != null)
+                scoreValueText.text = $"Score: {totalScore}";
+
+            if (timerText != null)
+                timerText.text = FormatTime(gamePlayTime);
+
+            // Left Panel
+            if (speedValueText != null)
+                speedValueText.text = $"{Mathf.RoundToInt(currentSpeed * 3.6f)} km/h";
+
+            if (gearValueText != null)
+                gearValueText.text = currentGear.ToString();
+
+            if (altitudeValueText != null)
+                altitudeValueText.text = $"{Mathf.RoundToInt(carTransform.position.y)} m";
+
+            if (healthValueText != null)
+                healthValueText.text = $"{Mathf.RoundToInt((healthPoints / maxHealthPoints) * 100f)}%";
+
+            // Right Panel
+            if (coinsValueText != null)
+                coinsValueText.text = coinsCollected.ToString();
+
+            // Fuel Text
+            if (fuelText != null)
+                fuelText.text = $"{Mathf.RoundToInt((currentFuel / maxFuel) * 100f)}%";
+
+            messageDisplayTime -= Time.deltaTime;
+            if (messageDisplayTime <= 0 && messagePanelBackground. gameObject.activeSelf)
+            {
+                messagePanelBackground.gameObject.SetActive(false);
+            }
+        }
+
+        string FormatTime(float time)
+        {
+            int minutes = Mathf.FloorToInt(time / 60f);
+            int seconds = Mathf.FloorToInt(time % 60f);
+            return $"{minutes: 00}:{seconds:00}";
+        }
+
+        void ShowMessage(string message, float duration = 2f)
+        {
+            messageCenterText.text = message;
+            messagePanelBackground.gameObject. SetActive(true);
+            messageDisplayTime = duration;
+        }
+
+        // ======================= GAME END =======================
+        void EndGame()
+        {
+            isGameActive = false;
+            Time.timeScale = 0f;
+            gameOverPanel.SetActive(true);
+
+            gameOverScoreText.text = $"FINAL SCORE: {totalScore}";
+            gameOverDistanceText.text = $"DISTANCE: {distance} M";
+
+            Debug.Log($"<color=red>GAME OVER - Final Score: {totalScore}</color>");
+        }
+
+        void TogglePause()
+        {
+            isPaused = !isPaused;
+            Time.timeScale = isPaused ? 0f : 1f;
+            pausePanel.SetActive(isPaused);
+
+            if (isPaused)
+                ShowMessage("PAUSED - Press ESC to Resume", 1f);
+            else
+                ShowMessage("GAME RESUMED", 1f);
+        }
+
+        public void RestartGame()
+        {
+            Time.timeScale = 1f;
+            SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
+        }
+
+        public void GoToMainMenu()
+        {
+            Time.timeScale = 1f;
+            SceneManager. LoadScene(0); // Assumes MainMenu is scene 0
+        }
+
+        public void CollectCoin()
+        {
+            coinsCollected++;
+            totalCoinsEarned++;
+            ShowMessage("+1 COIN!", 1.5f);
+        }
+
+        public void TakeDamage(float damage)
+        {
+            healthPoints -= damage;
+            if (healthPoints < 0) healthPoints = 0;
+
+            if (healthPoints <= 0)
+            {
+                ShowMessage("VEHICLE DESTROYED!", 2f);
+                EndGame();
+            }
+        }
+    }
+}
